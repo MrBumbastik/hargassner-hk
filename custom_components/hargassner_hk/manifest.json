@@ -1,6 +1,7 @@
 {
   "domain": "hargassner_hk",
   "name": "Hargassner HK (Hackgut)",
+  "categories": ["climate.thermostats_heating"],
   "codeowners": [],
   "config_flow": true,
   "dependencies": [],
