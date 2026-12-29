@@ -33,7 +33,10 @@ def _via_boiler(hass: HomeAssistant, entry: HargassnerHKConfigEntry) -> dict[str
     """
     if "via_device_id" not in DeviceInfo.__annotations__:
         return {"via_device": (DOMAIN, entry.entry_id)}
-    boiler = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, **boiler_device(entry))
+    info = boiler_device(entry)
+    # HA 2026.12 made DeviceInfo a dataclass (unpacking it stops working in 2027.12); before it was a dict
+    fields = info.as_dict() if hasattr(info, "as_dict") else info
+    boiler = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, **fields)
     return {"via_device_id": boiler.id}
 
 

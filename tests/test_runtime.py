@@ -11,7 +11,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from .conftest import MockConfigEntry
 
 from custom_components.hargassner_hk.const import CONF_DAQ_XML, CONF_STREAM_EXTRAS, CONF_USE_CLOUD, DOMAIN
 from custom_components.hargassner_hk.daq import Frame, parse_daq_xml
@@ -149,11 +149,11 @@ async def test_runtime_sensors_and_service(hass: HomeAssistant, fake_boiler: Fak
             DOMAIN, "set_operating_hours",
             {"config_entry_id": entry.entry_id, "component": "nonsense", "hours": 1}, blocking=True,
         )
-    # Boiler's own feed screw counter: streamed in minutes, shown in hours, no long-term sum
+    # Boiler's own feed screw counter: streamed in minutes, shown in hours
     feed = hass.states.get(reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_a_bsz_es_pel"))
     assert feed.attributes["unit_of_measurement"] == "h"
     assert float(feed.state) == pytest.approx(240617.2 / 60, abs=0.01)
-    assert feed.attributes["state_class"] == "measurement"
+    assert feed.attributes["state_class"] == "total_increasing"
 
     local = entry.runtime_data.local
     assert await hass.config_entries.async_unload(entry.entry_id)  # saves on unload

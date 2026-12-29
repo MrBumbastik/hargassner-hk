@@ -28,7 +28,7 @@ from .channels import (
     unit_meta,
     unit_scale,
 )
-from .const import CHANNEL_ERROR, CHANNEL_STATE, UNIT_SRM
+from .const import CHANNEL_ERROR, CHANNEL_STATE, KEY_FEED_COUNTER, UNIT_SRM
 from .coordinator import LocalCoordinator
 from .daq import AnalogChannel, slugify
 from .entity import LocalEntity
@@ -79,7 +79,7 @@ class AnalogSensor(LocalEntity, SensorEntity):
         device_class, unit, state_class = unit_meta(channel.unit)
         self._attr_device_class = device_class
         self._attr_native_unit_of_measurement = unit
-        self._attr_state_class = state_class
+        self._attr_state_class = meta.state_class or state_class
         self._attr_entity_registry_enabled_default = meta.enabled
         if meta.icon:
             self._attr_icon = meta.icon
@@ -95,6 +95,11 @@ class AnalogSensor(LocalEntity, SensorEntity):
 
     @property
     def native_value(self) -> float | str | None:
+        rooms = self.coordinator.rooms
+        if rooms.handles(self._key):
+            return rooms.temperature(self.coordinator.data, self._key)
+        if self._key == KEY_FEED_COUNTER:
+            return self.coordinator.runtime.feed_counter
         value = self.coordinator.data.analog.get(self._key)
         if isinstance(value, float):
             value *= self._scale

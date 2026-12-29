@@ -6,17 +6,22 @@ other components the run bits / boiler state are integrated here, frame by frame
 10 s coordinator interval would miss. Totals are persisted and can be set once
 to the boiler's own counters, so they match the display and keep counting.
 
+Time without a stream (Home Assistant stopped, connection lost) is not counted, except for
+the feed screw: the boiler's counter tells exactly how long it ran in the meantime.
+
 This module has no Home Assistant dependency.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 import time
 from typing import Any
 
 from .const import (
     KEY_FEED,
+    KEY_FEED_COUNTER,
     KEY_FIRING_ACTIVE,
     KEY_IGNITION_HEATER,
     KEY_STATE,
@@ -28,6 +33,9 @@ from .daq import Frame
 # Longer gaps between frames are not counted. Must stay below the telnet reconnect delay
 # (RECONNECT_MIN_DELAY = 5 s), so time across a reconnect is never credited.
 MAX_GAP = 3.0  # s
+FEED_SCREW = "feed_screw"
+FEED_TOLERANCE = 120.0  # s, clock/rounding tolerance of the plausibility check
+FEED_CONFIRMATIONS = 3  # frames in a row before an unexpected counter value is believed
 
 # Boiler states (ZK), same codes as channels.BOILER_STATES / BURNING_STATES (kept HA-free here)
 _IGNITION = {5}
@@ -67,7 +75,7 @@ COUNTERS: tuple[Counter, ...] = (
     Counter("ignition", "a:zk", _state_in(_IGNITION), True),
     Counter("draft_fan", "a:sz", _positive("sz"), True),
     # Feed screw: the boiler streams its own counter (BSZ_ES_PEL), no alignment needed
-    Counter("feed_screw", "d:es_run", _bit("es_run")),
+    Counter(FEED_SCREW, "d:es_run", _bit("es_run")),
     Counter("room_discharge", "d:ra_run", _bit("ra_run"), True),
     Counter("ash_discharge", "d:aa_run", _bit("aa_run")),
     Counter("feed_grate", "d:er_run", _bit("er_run")),
@@ -99,6 +107,12 @@ def wood_chip_burning(frame: Frame) -> bool:
     if KEY_FIRING_ACTIVE in frame.digital:
         return bool(frame.digital[KEY_FIRING_ACTIVE])
     return _feeding(frame)
+
+
+def feed_minutes(frame: Frame) -> float | None:
+    """The boiler's own feed screw counter in minutes, if the template has it."""
+    value = frame.analog.get(KEY_FEED_COUNTER)
+    return float(value) if isinstance(value, (int, float)) else None
 
 
 def effective_output(frame: Frame, power_key: str, wood_chip: bool) -> float | None:
@@ -152,6 +166,7 @@ class RuntimeTracker:
         profile: str | None = None,
     ) -> None:
         self.counters = counters
+        self._keys = {c.key for c in counters}
         self._clock = clock
         stored = stored or {}
         stored_seconds = stored.get("seconds") or {}
@@ -172,19 +187,71 @@ class RuntimeTracker:
         self._last_time: float | None = None
         self._last_active: dict[str, bool] = {}
         self.changed = False
+        # Boiler's feed screw counter (minutes) at the last counted frame, stored with the totals
+        feed = stored.get("feed_min")
+        self._feed_min: float | None = None if feed is None else float(feed)
+        try:
+            self._feed_time: datetime | None = datetime.fromisoformat(stored["feed_time"])
+        except (KeyError, TypeError, ValueError):
+            self._feed_time = None
+        self._feed_suspect: tuple[float, int] | None = None  # unexpected value, times seen in a row
+        self._feed_confirmed = False  # does the newest frame carry a trusted value?
+        self._feed_gap = True  # time without frames that is not caught up yet
 
     def add_frame(self, frame: Frame) -> None:
         """Count the interval since the previous frame for components active in it."""
         now = self._clock()
-        if self._last_time is not None:
-            elapsed = now - self._last_time
-            if 0 < elapsed <= MAX_GAP:
-                for key, was_active in self._last_active.items():
-                    if was_active:
-                        self.seconds[key] += elapsed
-                        self.changed = True
+        elapsed = None if self._last_time is None else now - self._last_time
+        if elapsed is not None and 0 < elapsed <= MAX_GAP:
+            for key, was_active in self._last_active.items():
+                if was_active:
+                    self.seconds[key] += elapsed
+                    self.changed = True
+        elif elapsed is None or elapsed > MAX_GAP:
+            self._feed_gap = True
+        self._update_feed_counter(frame)
         self._last_time = now
         self._last_active = {c.key: c.active(frame) for c in self.counters}
+
+    @property
+    def feed_counter(self) -> float | None:
+        """The boiler's feed screw counter in minutes without glitches (last trusted value)."""
+        return self._feed_min
+
+    @property
+    def confirmed_feed_counter(self) -> float | None:
+        """Same, but None while the newest frame carries no trusted value."""
+        return self._feed_min if self._feed_confirmed else None
+
+    def _update_feed_counter(self, frame: Frame) -> None:
+        """Follow the boiler's counter and add the time it counted while there was no stream.
+
+        The counter only rises, and never faster than the clock. Anything else is a garbled
+        line, or (seen several times in a row) a reset or replaced controller.
+        """
+        feed = feed_minutes(frame)
+        self._feed_confirmed = False
+        if feed is None:
+            return
+        if self._feed_min is None or self._feed_time is None:
+            self.changed = True  # store the first reference
+        else:
+            missed = (feed - self._feed_min) * 60.0
+            if 0 <= missed <= (frame.received - self._feed_time).total_seconds() + FEED_TOLERANCE:
+                if self._feed_gap and missed > 0 and FEED_SCREW in self._keys:
+                    self.seconds[FEED_SCREW] += missed
+                    self.changed = True
+            else:
+                value, seen = self._feed_suspect or (feed, 0)
+                seen = seen + 1 if abs(feed - value) <= 1.0 else 1
+                self._feed_suspect = (feed, seen)
+                if seen < FEED_CONFIRMATIONS:
+                    return
+                self.changed = True  # new starting point, nothing to catch up
+        self._feed_min, self._feed_time = feed, frame.received
+        self._feed_suspect = None
+        self._feed_gap = False
+        self._feed_confirmed = True
 
     def has_counter(self, key: str) -> bool:
         return any(c.key == key and c.has_boiler_counter for c in self.counters)
@@ -211,4 +278,6 @@ class RuntimeTracker:
             "profile": self.profile,
             "seconds": {k: round(v, 1) for k, v in self.seconds.items()},
             "offsets": {k: round(v, 1) for k, v in self.offsets.items()},
+            "feed_min": self._feed_min,
+            "feed_time": None if self._feed_time is None else self._feed_time.isoformat(),
         }

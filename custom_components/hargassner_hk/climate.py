@@ -15,7 +15,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import HargassnerHKConfigEntry
-from .coordinator import CloudCoordinator, CloudData
+from .coordinator import CloudCoordinator, CloudData, LocalCoordinator
 from .entity import CloudEntity, add_cloud_entities
 
 PARALLEL_UPDATES = 1
@@ -25,6 +25,9 @@ MODE_AUTOMATIC = "MODE_AUTOMATIC"
 MODE_HEATING = "MODE_HEATING"
 SETPOINT = "room_temperature_heating"
 
+# Renamed in newer HA versions; the old names stop working in 2027.11
+_NATIVE_NAMES = hasattr(ClimateEntity, "native_target_temperature")
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -33,7 +36,7 @@ async def async_setup_entry(
 ) -> None:
     def _cloud(cloud: CloudCoordinator, data: CloudData) -> list[ClimateEntity]:
         return [
-            CircuitClimate(cloud, widget_id)
+            CircuitClimate(cloud, widget_id, entry.runtime_data.local)
             for widget_id, widget in data.widgets.items()
             if widget["type"].startswith("HEATING_CIRCUIT") and SETPOINT in widget["parameters"]
         ]
@@ -45,11 +48,16 @@ class CircuitClimate(CloudEntity, ClimateEntity):
     """Room setpoint and on/off of a heating circuit."""
 
     _attr_name = None  # use the circuit device name
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5
 
-    def __init__(self, coordinator: CloudCoordinator, widget_id: str) -> None:
+    def __init__(self, coordinator: CloudCoordinator, widget_id: str, local: LocalCoordinator) -> None:
         super().__init__(coordinator, widget_id, "climate")
+        self._local = local
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # The room temperature comes from the local stream
+        self.async_on_remove(self._local.async_add_listener(self.async_write_ha_state))
 
     def _mode_param(self) -> dict[str, Any] | None:
         return self.parameter("mode")
@@ -92,14 +100,25 @@ class CircuitClimate(CloudEntity, ClimateEntity):
         except (TypeError, ValueError):
             return None
 
-    @property
-    def current_temperature(self) -> float | None:
-        return self._float(self.widget_value("room_temperature_current"))
+    def _current_temperature(self) -> float | None:
+        # The cloud widget usually has no value here, even if a room sensor is connected
+        value = self._float(self.widget_value("room_temperature_current"))
+        if value is None and self.widget and self._local.last_update_success:
+            value = self._local.rooms.circuit_temperature(self._local.data, self.widget["number"])
+        return value
 
-    @property
-    def target_temperature(self) -> float | None:
+    def _target_temperature(self) -> float | None:
         param = self.parameter(SETPOINT)
         return self._float(param.get("value")) if param else None
+
+    if _NATIVE_NAMES:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+        native_current_temperature = property(_current_temperature)
+        native_target_temperature = property(_target_temperature)
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
+        current_temperature = property(_current_temperature)
+        target_temperature = property(_target_temperature)
 
     @property
     def min_temp(self) -> float:

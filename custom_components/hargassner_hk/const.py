@@ -12,6 +12,10 @@ READ_TIMEOUT = 30.0  # the boiler sends a frame roughly every second
 RECONNECT_MIN_DELAY = 5.0
 RECONNECT_MAX_DELAY = 60.0
 FRAME_STALE_AFTER = 90  # seconds without a valid frame -> entities unavailable
+MISMATCH_MIN_STREAK = 3  # rejected lines of equal length before the layout counts as changed
+
+ISSUE_TEMPLATE_MISMATCH = "template_mismatch"
+DAQ_HELP_URL = "https://github.com/MrBumbastik/hargassner-hk/blob/main/docs/DAQ-Datei.md"
 
 # Cloud API (reverse-engineered from the Hargassner app)
 API_BASE_URL = "https://web.hargassner.at/api"
@@ -29,6 +33,7 @@ CONF_DAQ_XML = "daq_xml"
 CONF_STREAM_EXTRAS = "stream_extras"  # template channels followed by unlisted stream values
 CONF_TEMPLATE_SOURCE = "template_source"  # "builtin:<name>" or "user", see templates.py
 CONF_MODEL = "model"
+CONF_ROOM_SENSORS = "room_sensors"  # TRA_x channels known to have a real room sensor
 CONF_USE_CLOUD = "use_cloud"
 CONF_INSTALLATION_ID = "installation_id"
 CONF_INSTALLATION_NAME = "installation_name"
@@ -62,6 +67,7 @@ KEY_STATE = "zk"
 KEY_IGNITION_HEATER = "z_heiz"
 KEY_FIRING_ACTIVE = "feuerung_aktiv_f2"  # boiler's own "firing active" bit
 KEY_FEED = "foerder"  # fuel feed rate %
+KEY_FEED_COUNTER = "bsz_es_pel"  # boiler's own running time counter of the feed screw, minutes
 # Codes seen on an Eco-HK 50 (V30.0HAR.f); others show as "other".
 #  3, 4, 5: cold start recorded 31.10. against display photos (display clock ~3 min ahead):
 #     3 "Zündung Start" (~15 s, draft fan purges, feed starts),

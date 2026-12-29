@@ -19,6 +19,16 @@
           "password": "Password"
         }
       },
+      "power": {
+        "title": "Nominal boiler power",
+        "description": "Heat, wood chip consumption, storage level and range are calculated from the nominal power. The boiler does not send it, so please enter it. You can change it later in the options.",
+        "data": {
+          "nominal_power": "Nominal boiler power"
+        },
+        "data_description": {
+          "nominal_power": "See the type plate or the model name, e.g. 50 kW for an Eco-HK 50."
+        }
+      },
       "installation": {
         "title": "Choose installation",
         "data": {
@@ -91,6 +101,7 @@
           "allow_cloud_write": "Allow changing values via the cloud"
         },
         "data_description": {
+          "nominal_power": "See the type plate or the model name, e.g. 50 kW for an Eco-HK 50.",
           "power_channel": "Usually 'Leistung'. Choose '-' to disable heat and fuel figures.",
           "calorific_value": "Spruce W20 ≈ 4.0, W30 ≈ 3.4, W40 ≈ 2.8 kWh/kg",
           "bulk_density": "Spruce W30 ≈ 200–230, beech W30 ≈ 300–340 kg/SRM",
@@ -506,6 +517,12 @@
           "description": "Counter value shown by the boiler."
         }
       }
+    }
+  },
+  "issues": {
+    "template_mismatch": {
+      "title": "{title}: data from the boiler no longer matches the DAQ template",
+      "description": "The boiler sends **{received} values** per line, the DAQ template describes **{expected}**. The integration found no matching template by itself, so all local values are unavailable.\n\nTypical causes are a firmware update or a changed boiler setting, e.g. the storage level calculation.\n\n**What to do:**\n1. If you just changed a setting at the boiler, change it back. The integration then recovers on its own.\n2. Otherwise open Settings → Devices & services → Hargassner HK → ⋮ → Reconfigure → Boiler connection / DAQ template. Clear the template field to try automatic detection.\n3. If that is rejected, export a new DAQ file at the boiler and paste it there.\n\nThis notice disappears once data can be read again."
     }
   }
 }

@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from .conftest import MockConfigEntry, async_fire_time_changed
 
 from custom_components.hargassner_hk.const import CONF_DAQ_XML, CONF_USE_CLOUD, DOMAIN
 
@@ -49,7 +49,10 @@ async def test_config_flow_local_only(hass: HomeAssistant, fake_boiler: FakeBoil
     assert result["step_id"] == "cloud"
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "power"  # without the cloud nothing reveals it
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"nominal_power": 50})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {"nominal_power": 50.0}
     assert result["data"][CONF_DAQ_XML] == DAQ_XML  # junk around the block is stripped
     await hass.async_block_till_done()
 

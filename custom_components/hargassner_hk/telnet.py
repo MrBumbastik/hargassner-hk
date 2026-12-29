@@ -5,9 +5,10 @@ This module has no Home Assistant dependency.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import datetime, timezone
 import logging
+from typing import Any
 
 from .const import (
     CONNECT_TIMEOUT,
@@ -73,20 +74,18 @@ class HargassnerTelnet:
         self.rejected_streak = 0  # consecutive rejected lines of the same length
         self.last_error: str | None = None
 
-    def start(self) -> None:
-        """Start the background reader."""
+    def start(self, create_task: Callable[[Coroutine[Any, Any, None], str], asyncio.Task[None]]) -> None:
+        """Start the background reader. create_task(coroutine, name) ties it to the owner's lifecycle."""
         if self._task is None:
-            self._task = asyncio.create_task(self._run(), name=f"hargassner_hk telnet {self.host}")
+            self._task = create_task(self._run(), f"hargassner_hk telnet {self.host}")
 
     async def stop(self) -> None:
         """Stop the background reader and close the connection."""
         if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-            self._task = None
+            task, self._task = self._task, None
+            task.cancel()
+            # Unlike "except CancelledError" this does not swallow a cancellation of the caller
+            await asyncio.gather(task, return_exceptions=True)
         self.connected = False
 
     async def wait_for_frame(self, timeout: float) -> bool:
@@ -103,16 +102,20 @@ class HargassnerTelnet:
         while True:
             try:
                 await self._read_stream()
-                delay = RECONNECT_MIN_DELAY
             except asyncio.CancelledError:
+                self.connected = False
                 raise
             except (OSError, TimeoutError, ConnectionError, ValueError) as err:
                 # ValueError: line longer than the stream reader limit (garbage on the line)
                 self.last_error = str(err) or type(err).__name__
                 if self.connected:
+                    delay = RECONNECT_MIN_DELAY  # it did work: back off only while connecting fails
                     _LOGGER.warning("Lost connection to %s:%s: %s", self.host, self.port, self.last_error)
                 else:
                     _LOGGER.debug("Cannot connect to %s:%s: %s", self.host, self.port, self.last_error)
+            except Exception as err:  # noqa: BLE001 - the reader must survive, else no data until a reload
+                self.last_error = str(err) or type(err).__name__
+                _LOGGER.exception("Unexpected error while reading from %s:%s", self.host, self.port)
             self.connected = False
             await asyncio.sleep(delay)
             delay = min(delay * 2, RECONNECT_MAX_DELAY)

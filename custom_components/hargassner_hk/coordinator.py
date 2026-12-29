@@ -14,9 +14,17 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .cloud import CloudAuthError, CloudError, HargassnerCloud
-from .const import CONF_ALLOW_CLOUD_WRITE, DEFAULT_ALLOW_CLOUD_WRITE, DOMAIN, FRAME_STALE_AFTER
+from .const import (
+    CONF_ALLOW_CLOUD_WRITE,
+    CONF_ROOM_SENSORS,
+    DEFAULT_ALLOW_CLOUD_WRITE,
+    DOMAIN,
+    FRAME_STALE_AFTER,
+    MISMATCH_MIN_STREAK,
+)
 from .daq import Frame
 from .fuel import FuelTracker
+from .rooms import RoomSensors
 from .runtime import RuntimeTracker, effective_output, is_wood_chip
 from .telnet import HargassnerTelnet
 
@@ -75,6 +83,8 @@ class LocalCoordinator(DataUpdateCoordinator[Frame]):
         self._runtime_store = runtime_storage
         self._last_save = time.monotonic()
         self._fuel_changed = False
+        self._reload_requested = False
+        self.rooms = RoomSensors((ch.key for ch in client.fmt.analog), entry.data.get(CONF_ROOM_SENSORS, ()))
         self._wood_chip = is_wood_chip({ch.key for ch in client.fmt.digital})
 
     def save_fuel(self) -> None:
@@ -99,6 +109,16 @@ class LocalCoordinator(DataUpdateCoordinator[Frame]):
         now = dt_util.now()
         if frame is None or (dt_util.utcnow() - frame.received).total_seconds() > FRAME_STALE_AFTER:
             self.fuel.add_sample(None, now)
+            if self.client.rejected_streak >= MISMATCH_MIN_STREAK and not self._reload_requested:
+                # The stream layout changed while running. Setup adapts the template or,
+                # if nothing fits, raises the repair issue.
+                self._reload_requested = True
+                _LOGGER.warning(
+                    "Boiler now sends %s values instead of %s, reloading to adapt",
+                    self.client.last_rejected_length,
+                    self.client.fmt.expected_length,
+                )
+                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
             reason = self.client.last_error or "no valid data"
             if self.client.last_rejected_length is not None and self.client.frames_received == 0:
                 reason = (
@@ -108,8 +128,17 @@ class LocalCoordinator(DataUpdateCoordinator[Frame]):
             raise UpdateFailed(f"No current data from boiler: {reason}")
 
         power = effective_output(frame, self.power_key, self._wood_chip) if self.power_key else None
-        if self.fuel.add_sample(power, now):
+        caught_up = self.fuel.caught_up_kwh
+        if self.fuel.add_sample(power, now, self.runtime.confirmed_feed_counter):
             self._fuel_changed = True
+        if (missed := self.fuel.caught_up_kwh - caught_up) > 0:
+            _LOGGER.info("Added %.1f kWh produced while there was no data from the boiler", missed)
+        if self.rooms.update(frame):
+            # Happens once per circuit. Changing entry.data does not reload the entry.
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data={**self.config_entry.data, CONF_ROOM_SENSORS: sorted(self.rooms.detected)},
+            )
         self.save_fuel()  # throttled to once a minute; writes only what changed
         return frame
 

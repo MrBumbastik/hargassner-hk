@@ -9,7 +9,7 @@ import pytest
 from homeassistant.const import CONF_EMAIL, CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from .conftest import MockConfigEntry
 
 from custom_components.hargassner_hk.const import CONF_DAQ_XML, CONF_INSTALLATION_ID, CONF_USE_CLOUD, DOMAIN
 
@@ -390,3 +390,33 @@ async def test_removing_cloud_deletes_cloud_entities(hass: HomeAssistant, fake_b
     assert result["reason"] == "reconfigure_successful"
     assert reg.async_get(cloud.entity_id) is None
     assert reg.async_get(local.entity_id) is not None  # local entities keep their history
+
+
+async def test_climate_temperatures(
+    hass: HomeAssistant, fake_boiler: FakeBoiler, cloud_api, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Temperatures reach the state under the old and the new (HA 2026.12) property names."""
+    set_value, _ = cloud_api
+    entry = await _setup(hass, fake_boiler)
+    entity_id = _cloud_entity(hass, entry, "climate", "heating_circuit_floor_2", "climate")
+    state = hass.states.get(entity_id)
+    assert state.state == "auto"
+    assert state.attributes["temperature"] == 21
+    assert state.attributes["current_temperature"] is None
+    assert (state.attributes["min_temp"], state.attributes["max_temp"]) == (14, 26)
+    await hass.services.async_call("climate", "set_temperature", {"entity_id": entity_id, "temperature": 22}, blocking=True)
+    set_value.assert_awaited_once()
+    assert "will stop working" not in caplog.text
+
+
+def test_climate_uses_current_property_names() -> None:
+    """HA logs a deprecated name at import time, before any test could see it."""
+    from homeassistant.components.climate import ClimateEntity
+
+    from custom_components.hargassner_hk.climate import CircuitClimate
+
+    old = {"temperature_unit", "_attr_temperature_unit", "current_temperature", "target_temperature"}
+    if hasattr(ClimateEntity, "native_target_temperature"):
+        assert not old & vars(CircuitClimate).keys()
+    else:
+        assert "target_temperature" in vars(CircuitClimate)

@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from .conftest import MockConfigEntry
 
 from custom_components.hargassner_hk.const import CONF_DAQ_XML, CONF_USE_CLOUD, DOMAIN
 from custom_components.hargassner_hk.daq import STREAM_QUIRKS, parse_daq_xml, with_stream_extras
@@ -48,7 +48,10 @@ async def test_setup_without_template(hass: HomeAssistant, fake_boiler: FakeBoil
     result = await _start_flow(hass, fake_boiler)
     assert result["step_id"] == "cloud"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "power"  # without the cloud nothing reveals it
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"nominal_power": 50})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {"nominal_power": 50.0}
     data = result["data"]
     assert data["template_source"] == "builtin:Eco-HK V30.0HAR.f"
     assert data["stream_extras"] == EXTRAS

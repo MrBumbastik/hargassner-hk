@@ -6,7 +6,7 @@ from pathlib import Path
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from .conftest import MockConfigEntry
 
 from custom_components.hargassner_hk.channels import analog_meta, digital_meta
 from custom_components.hargassner_hk.const import CONF_DAQ_XML, CONF_USE_CLOUD, DOMAIN
@@ -151,7 +151,10 @@ async def test_config_flow_applies_stream_quirk(hass: HomeAssistant, fake_boiler
     )
     assert result["step_id"] == "cloud"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "power"  # without the cloud nothing reveals it
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"nominal_power": 50})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {"nominal_power": 50.0}
     assert result["data"]["stream_extras"] == ["ExtHK_1 Solltmp.", "BoiZustand_1", "BoiZustand_1"]
     await hass.async_block_till_done()
     entry = result["result"]

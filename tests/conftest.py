@@ -7,7 +7,15 @@ from dataclasses import dataclass, field
 
 import pytest
 
-pytest_plugins = ["pytest_homeassistant_custom_component"]
+try:  # HA 2026.12+: official package, loads its plugin by itself
+    from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed  # noqa: F401
+except ModuleNotFoundError:
+    from pytest_homeassistant_custom_component.common import (  # noqa: F401
+        MockConfigEntry,
+        async_fire_time_changed,
+    )
+
+    pytest_plugins = ["pytest_homeassistant_custom_component"]
 
 # Small template in the format of a real DAQ header, with HK-relevant channels.
 DAQ_XML = (

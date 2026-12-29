@@ -19,6 +19,16 @@
           "password": "Passwort"
         }
       },
+      "power": {
+        "title": "Nennleistung des Kessels",
+        "description": "Aus der Nennleistung werden Wärme, Hackgutverbrauch, Lagerstand und Reichweite berechnet. Der Kessel sendet sie nicht mit, bitte gib sie ein. Du kannst sie später in den Optionen ändern.",
+        "data": {
+          "nominal_power": "Nennleistung des Kessels"
+        },
+        "data_description": {
+          "nominal_power": "Steht auf dem Typenschild oder im Modellnamen, z. B. 50 kW beim Eco-HK 50."
+        }
+      },
       "installation": {
         "title": "Anlage wählen",
         "data": {
@@ -91,6 +101,7 @@
           "allow_cloud_write": "Werte über die Cloud ändern erlauben"
         },
         "data_description": {
+          "nominal_power": "Steht auf dem Typenschild oder im Modellnamen, z. B. 50 kW beim Eco-HK 50.",
           "power_channel": "Meist 'Leistung'. '-' deaktiviert Wärme- und Verbrauchswerte.",
           "calorific_value": "Fichte W20 ≈ 4,0, W30 ≈ 3,4, W40 ≈ 2,8 kWh/kg",
           "bulk_density": "Fichte W30 ≈ 200–230, Buche W30 ≈ 300–340 kg/SRM",
@@ -506,6 +517,12 @@
           "description": "Zählerstand laut Kessel."
         }
       }
+    }
+  },
+  "issues": {
+    "template_mismatch": {
+      "title": "{title}: Daten des Kessels passen nicht mehr zum DAQ-Template",
+      "description": "Der Kessel sendet **{received} Werte** pro Zeile, das DAQ-Template beschreibt **{expected}**. Die Integration hat selbst kein passendes Template gefunden, daher sind alle lokalen Werte nicht verfügbar.\n\nTypische Ursachen sind ein Firmware-Update oder eine geänderte Einstellung am Kessel, z. B. die Lagerbestandsberechnung.\n\n**Was du tun kannst:**\n1. Hast du gerade eine Einstellung am Kessel geändert, nimm sie zurück. Die Integration läuft dann von selbst wieder an.\n2. Öffne sonst Einstellungen → Geräte & Dienste → Hargassner HK → ⋮ → Neu konfigurieren → Kesselverbindung / DAQ-Template. Leere das Template-Feld, um die automatische Erkennung zu versuchen.\n3. Wird das abgelehnt, exportiere am Kessel eine neue DAQ-Datei und füge sie dort ein.\n\nDieser Hinweis verschwindet, sobald wieder Daten gelesen werden können."
     }
   }
 }

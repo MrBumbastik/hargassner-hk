@@ -160,15 +160,43 @@ async def _validate_local(
     }, {}, {}
 
 
+def _power_from_model(model: str) -> float | None:
+    """Nominal power in kW from a model name, e.g. 'Eco-HK 50' -> 50.0."""
+    match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:kW)?\s*$", model, re.IGNORECASE)
+    power = float(match.group(1).replace(",", ".")) if match else None
+    return power if power and 5 <= power <= 500 else None
+
+
+def model_from_daq(text: str | None) -> tuple[str | None, float | None]:
+    """Model and nominal power from the header of a whole pasted DAQ file ('KT=Eco-HK 50').
+
+    The <DAQPRJ> block alone does not name the boiler.
+    """
+    for match in re.finditer(r"(?<!\w)KT\s*=\s*([A-Za-z][\w ./-]{1,30})", text or ""):
+        model = match.group(1).strip()
+        if power := _power_from_model(model):
+            return model, power
+    return None, None
+
+
 def model_info(installation: dict[str, Any]) -> tuple[str | None, float | None]:
     """Model name and nominal power from the cloud, e.g. 'Eco-HK 50' -> ('Eco-HK 50', 50.0)."""
     devices = installation.get("devices") or []
     model = next((d.get("type") for d in devices if isinstance(d, dict) and isinstance(d.get("type"), str)), None)
     if not model:
         return None, None
-    match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:kW)?\s*$", model, re.IGNORECASE)
-    power = float(match.group(1).replace(",", ".")) if match else None
-    return model, power if power and 5 <= power <= 500 else None
+    return model, _power_from_model(model)
+
+
+def _options_with_power(entry: ConfigEntry, power: float | None) -> dict[str, Any]:
+    """Entry options with a newly detected power; a value set by the user is kept."""
+    options = dict(entry.options)
+    # Replace the power only if it is the generic default or came from the previous model
+    previous = _power_from_model(entry.data.get(CONF_MODEL, ""))
+    current = float(entry.options.get(CONF_NOMINAL_POWER, DEFAULT_NOMINAL_POWER))
+    if power and current in (DEFAULT_NOMINAL_POWER, previous):
+        options[CONF_NOMINAL_POWER] = power
+    return options
 
 
 async def _cloud_login(hass: Any, email: str, password: str) -> tuple[list[dict[str, Any]], str | None]:
@@ -195,6 +223,7 @@ class HargassnerHKConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._title = ""
+        self._power: float | None = None  # nominal power, once known
         self._installations: list[dict[str, Any]] = []
 
     @staticmethod
@@ -213,7 +242,8 @@ class HargassnerHKConfigFlow(ConfigFlow, domain=DOMAIN):
             placeholders.update(extra)
             if not errors:
                 self._title = user_input[CONF_NAME]
-                self._data = {**local, CONF_MODEL: DEFAULT_MODEL}
+                model, self._power = model_from_daq(user_input.get(CONF_DAQ_XML))
+                self._data = {**local, CONF_MODEL: model or DEFAULT_MODEL}
                 return await self.async_step_cloud()
 
         return self.async_show_form(
@@ -228,7 +258,8 @@ class HargassnerHKConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             email, password = _credentials(user_input)
             if not email and not password:
-                return self.async_create_entry(title=self._title, data={**self._data, CONF_USE_CLOUD: False})
+                self._data[CONF_USE_CLOUD] = False
+                return await self._finish()
             errors = await self._cloud_credentials(email, password)
             if not errors:
                 return await self._after_login()
@@ -239,9 +270,27 @@ class HargassnerHKConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def _finish(self) -> ConfigFlowResult:
+        """Create the entry; ask for the nominal power if nothing revealed it."""
+        if self._power is None:
+            return await self.async_step_power()
+        return self.async_create_entry(
+            title=self._title, data=self._data, options={CONF_NOMINAL_POWER: self._power}
+        )
+
+    async def async_step_power(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Nominal power: heat, fuel and storage are calculated from it, so never guess silently."""
+        if user_input is not None:
+            self._power = float(user_input[CONF_NOMINAL_POWER])
+            return await self._finish()
+        return self.async_show_form(
+            step_id="power",
+            data_schema=vol.Schema({vol.Required(CONF_NOMINAL_POWER): _number(5, 500, 0.5, "kW")}),
+        )
+
     async def _after_login(self) -> ConfigFlowResult:
         if len(self._installations) == 1:
-            return self._create_with_installation(self._installations[0])
+            return await self._create_with_installation(self._installations[0])
         return await self.async_step_installation()
 
     async def _cloud_credentials(self, email: str, password: str) -> dict[str, str]:
@@ -262,7 +311,7 @@ class HargassnerHKConfigFlow(ConfigFlow, domain=DOMAIN):
                 None,
             )
             if chosen is not None:
-                return self._create_with_installation(chosen)
+                return await self._create_with_installation(chosen)
 
         options = [
             SelectOptionDict(value=str(i.get("id")), label=str(i.get("name") or i.get("id")))
@@ -279,28 +328,22 @@ class HargassnerHKConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    def _create_with_installation(self, installation: dict[str, Any]) -> ConfigFlowResult:
+    async def _create_with_installation(self, installation: dict[str, Any]) -> ConfigFlowResult:
         self._data[CONF_INSTALLATION_ID] = str(installation.get("id"))
         self._data[CONF_INSTALLATION_NAME] = str(installation.get("name") or installation.get("id"))
         model, power = model_info(installation)
-        options: dict[str, Any] = {}
         if model:
             self._data[CONF_MODEL] = model
-        if power:
-            options[CONF_NOMINAL_POWER] = power
         if self.source == SOURCE_RECONFIGURE:
             entry = self._get_reconfigure_entry()
             if entry.data.get(CONF_INSTALLATION_ID) not in (None, self._data[CONF_INSTALLATION_ID]):
                 remove_cloud_entities(self.hass, entry)  # other installation: old widgets are gone
-            new_options = dict(entry.options)
-            # Replace the power only if it is the generic default or came from the previous model
-            _, previous = model_info({"devices": [{"type": entry.data.get(CONF_MODEL, "")}]})
-            current = float(entry.options.get(CONF_NOMINAL_POWER, DEFAULT_NOMINAL_POWER))
-            if power and current in (DEFAULT_NOMINAL_POWER, previous):
-                new_options[CONF_NOMINAL_POWER] = power
             # One update + one reload (a separate options update would reload twice)
-            return self.async_update_reload_and_abort(entry, data_updates=self._data, options=new_options)
-        return self.async_create_entry(title=self._title, data=self._data, options=options)
+            return self.async_update_reload_and_abort(
+                entry, data_updates=self._data, options=_options_with_power(entry, power)
+            )
+        self._power = power or self._power
+        return await self._finish()
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose what to change: local connection/template or cloud login."""
@@ -346,7 +389,15 @@ class HargassnerHKConfigFlow(ConfigFlow, domain=DOMAIN):
             local, errors, extra = await _validate_local(self.hass, user_input)
             placeholders.update(extra)
             if not errors:
-                return self.async_update_reload_and_abort(entry, unique_id=new_id, data_updates=local)
+                model, power = model_from_daq(user_input.get(CONF_DAQ_XML))
+                if entry.data.get(CONF_USE_CLOUD) and _power_from_model(entry.data.get(CONF_MODEL, "")):
+                    model = power = None  # the cloud already named the model
+                options = _options_with_power(entry, power)
+                if model:
+                    local[CONF_MODEL] = model
+                return self.async_update_reload_and_abort(
+                    entry, unique_id=new_id, data_updates=local, options=options
+                )
         return self.async_show_form(
             step_id="reconfigure_local",
             data_schema=self.add_suggested_values_to_schema(

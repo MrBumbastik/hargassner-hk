@@ -17,7 +17,16 @@ Die Integration hat am Eco-HK 50 des Autors die beiden bisherigen Integrationen 
 - [ ] Nach 1.0: Störungscodes bei der ersten echten Störung abgleichen.
 - [x] **Zählerstände am 7.11. mit dem Display abgeglichen (v1.0.1):** Display 15:25 Heizung 6774, Zündung 278,3, Saugzug 8074,9, Einschub 4024,1 (Strom: 4024,09 ✓), Austragung 1886,0. HA lag zu niedrig (Brenner −7,7, Saugzug −6,0, Austragung −1,7, Zündung −0,2 h). Ursachen: (1) Startwerte vom 30.10. früh, gesetzt erst abends; (2) 2./3.11. 23:59–06:03 stand HA komplett still (auch andere Sensoren ohne Werte), der Kessel heizte in dieser Zeit; (3) beim HA-Neustart ging die Zählzeit seit dem letzten Speichern verloren (bis 60 s, nahezu täglicher Neustart ~06:00) → v1.0.1 speichert bei `homeassistant_stop`. Stream-Lücken > 3 s sind vernachlässigbar (gemessen 1,7 %). Werte per `set_operating_hours` auf Display + seit 15:25 gezählte Zeit gesetzt.
 - [ ] **~14.11. erneut mit dem Display vergleichen:** Weicht der Brenner weiter ab, zählt „Betriebsstunden Heizung“ mehr Zustände (z. B. den ganzen Abbrand) als `wood_chip_burning`; dann Regel anpassen.
-- [ ] Nach 1.0: Einschub-Zähler (`BSZ_ES_PEL`) ist ein steigender Zähler, wird aber als Messwert (`measurement`) geführt. Umstellen auf `total_increasing` braucht eine Statistik-Migration (Hinweis in HA), daher verschoben.
+- [x] **Einschub-Zähler als `total_increasing` (v1.1.0):** Störungen filtert `runtime.py` (steigt nur und nie schneller als die Uhr; Reset erst nach 3 gleichen Zeilen). HA stellt die Statistik ohne eigene Migration um, per Recorder-Test geprüft.
+
+## v1.1.0 (29.12.2026)
+
+- [x] **Verbrauch nach Lücken nachtragen:** HA stand beim Autor fast jede Nacht ca. 23:45–06:00 still. Vom 31.10. bis 29.12. zählte der Kessel 153,5 h Einschub, die Integration nur 113,8 h (−26 %). Wärme, Hackgut und Lagerstand werden jetzt über `BSZ_ES_PEL` und das gelernte Verhältnis Volllast- zu Einschubminuten ergänzt (`fuel.py`), Einschubstunden exakt (`runtime.py`).
+- [x] **Veraltete HA-Schnittstellen:** Climate `native_*` (alte Namen bis HA 2027.11), `DeviceInfo.as_dict()` (Entpacken bis 2027.12). Ältere HA-Versionen laufen weiter.
+- [x] **CI gegen HA 2026.10 und 2026.12** (`pytest-homeassistant` ist das neue offizielle Testpaket).
+- [x] **Reparaturhinweis:** Passt der Datenstrom nicht mehr und lässt sich nichts automatisch anpassen, erscheint ein HA-Reparaturhinweis. Ändert sich das Layout im laufenden Betrieb, lädt die Integration sich dafür selbst neu.
+- [ ] Nach einigen Nächten prüfen: „Betriebsstunden Einschub“ muss im selben Zeitraum gleich stark steigen wie der Einschub-Zähler des Kessels; `caught_up_kwh` in den Diagnosedaten ansehen.
+- [ ] Brenner, Zündung, Saugzug und Raumaustragung fehlen weiterhin für Zeiten ohne HA (kein Kesselzähler im Datenstrom). Nur schätzbar, daher offen.
 
 ## Erledigt (v0.1.0)
 
@@ -34,7 +43,7 @@ Die Integration hat am Eco-HK 50 des Autors die beiden bisherigen Integrationen 
 - [ ] **Bedeutung unsicherer Kanäle klären:** GBF (Glutbett, Einheit °), PLK/TLK (Luftklappen?), ER/AR Run (Einschub-/Ascherost?), Effizienz. Abgleich mit dem Display bzw. der PARAMLOG des Kessels.
 - [x] **Cloud-Schreibzugriff absichern (30.10.):** Option „Werte über die Cloud ändern erlauben“, standardmäßig **aus**. Solange die Integration ungetestet ist, soll sie nicht versehentlich Sollwerte oder das Kesselprogramm ändern.
 - [ ] **Nur eine Telnet-Verbindung:** Prüfen, ob der Touch-Tronic parallele Verbindungen erlaubt. Falls nicht, im Reconfigure-Flow den laufenden Client wiederverwenden, statt eine zweite Verbindung zu öffnen.
-- [ ] **Hintergrund-Task sauber anbinden:** `entry.async_create_background_task` statt `asyncio.create_task` verwenden, damit HA den Task beim Herunterfahren zuverlässig beendet.
+- [x] **Hintergrund-Task sauber anbinden (v1.1.0):** Der Telnet-Task läuft über `entry.async_create_background_task`, HA beendet ihn beim Entladen und Herunterfahren. Dazu behoben: Die Wartezeit vor dem Neuverbinden blieb nach mehreren Abbrüchen dauerhaft bei 60 s, und ein unerwarteter Fehler beendete den Task lautlos.
 - [x] **Code-Review** (`/code-review high`, 30.10.): 10 Befunde
 - [x] **Review-Befunde behoben (30.10.):** (1) Fuel-Store wird bei laufendem Brenner nie gespeichert, (2) Reconfigure aktualisiert die unique_id nicht, (3) Diagnose zeigt den Anlagennamen, (4) Telnet-Task läuft bei Setup-Fehler weiter, (5) Climate „Aus“ wird still zu Automatik, (6) Widget-ID-Kollisionen, (7) kaputte Cloud-Antworten als unbekannter Fehler, (8) ValueError im Config-Flow, (9) Host nicht getrimmt, (10) doppeltes Neuladen
 
@@ -44,13 +53,13 @@ Die Integration hat am Eco-HK 50 des Autors die beiden bisherigen Integrationen 
 
 - [x] **Betriebsstunden (v0.6.0):** pro Komponente sekundengenau aus dem Live-Strom gezählt (`runtime.py`), `total_increasing` → HA-Statistik pro Tag/Woche/Monat. „Zählerstand …“ (Startwert + gezählt, ohne Statistik) für Brenner, Zündung, Saugzug, Raumaustragung; Aktion `set_operating_hours`. Einschub-Zählerstand direkt vom Kessel (`BSZ_ES_PEL`). Offen: echte Laufzeiten im Brennbetrieb gegen Kesseldisplay prüfen.
 
-- [ ] **Raumtemperatur TRA_x ist ohne Raumfühler ein Platzhalter (20,0 °C)**, auch bei nicht vorhandenen Heizkreisen. Sensor standardmäßig deaktivieren oder 20,0 bei fehlendem Fühler als „unbekannt“ melden. Klären, ob ein Fühler-Status existiert (FR_x Zustand?).
+- [x] **Raumtemperatur TRA_x ohne Raumfühler (v1.1.0):** Platzhalter 20,0 °C wird als „unbekannt“ gemeldet, bis der Wert einmal abweicht (`rooms.py`). Am Eco-HK 50 des Autors ohne Fühler zwei Monate konstant 20,0; `FR_x Zustand` taugt nicht als Fühler-Status (auch bei nicht vorhandenen Heizkreisen 1).
 - [x] **Cloud nachträglich aktivieren (v0.5.0):** Neu konfigurieren → Hargassner-Cloud. Bugfix: Im Einrichtungsdialog hat ein standardmäßig ausgeschalteter Schalter eingegebene Zugangsdaten verworfen; der Schalter ist entfernt. Falsches Passwort (OAuth 400 `invalid_grant`) wird jetzt als Anmeldefehler erkannt. Live gegen das echte Konto geprüft.
   - Ursprünglich: Derzeit nur bei der Ersteinrichtung möglich. Für die Ablösung der alten Cloud-Integration (Thermostate, Sollwerte, Betriebsart) einen Weg über Reconfigure oder Optionen anbieten.
 
 - [x] **Installation in echtem HA (30.10., v0.4.0):** über HACS, Template-Feld leer → automatisch erkannt, 0 abgelehnte Datensätze. Parallel läuft eine zweite Telnet-Integration am selben Kessel → **mehrere Telnet-Verbindungen sind möglich**.
 - [ ] **Vergleich mit anderer Telnet-Integration:** Kesselzustand/-temperatur gleich; Rauchgas, Puffer oben und Außentemperatur weichen dort ab (unsere Werte sind gegen die Cloud geprüft). Nutzer entscheidet über Umstellung von Dashboards (Verlauf beachten).
-- [ ] **Nennleistung ohne Cloud:** Ohne Cloud-Login bleibt der Standard 30 kW. Modell aus dem Template ableiten (z. B. Kopfzeile `KT=Eco-HK 50` der DAQ-Datei) oder Hinweis im Optionsdialog.
+- [x] **Nennleistung ohne Cloud (v1.1.0):** Modell aus der Kopfzeile (`KT=Eco-HK 50`), wenn die ganze DAQ-Datei eingefügt wird, sonst eigener Schritt in der Einrichtung. Die 30 kW werden bei neuen Einträgen nicht mehr still angenommen. Offen: Format der Kopfzeile an einer weiteren DAQ-Datei prüfen.
 
 - [x] **DAQ-Template optional (30.10., v0.4.0):** Geprüfte Templates liegen in `custom_components/hargassner_hk/templates/`. Die Erkennung akzeptiert nur Template plus verifizierte Stromkorrektur und prüft Zustand und Kesseltemperatur auf Plausibilität. Automatisch gewählte Templates folgen Layoutänderungen selbst (3 gleich lange Zeilen nötig). Offen: verwaiste Entität „Lagerstand HK“, wenn die Lagerbestandsberechnung wieder ausgeschaltet wird.
 
@@ -58,10 +67,10 @@ Die Integration hat am Eco-HK 50 des Autors die beiden bisherigen Integrationen 
 - [ ] **Unsichere Position des ersten Zusatzwerts** (ExtHK-Block, Index 78–80): betrifft nur externe Heizkreise. Klären, sobald jemand mit ExtHK meldet.
 
 - [x] **Zustands- und Störungscodes verifizieren:** für den Eco-HK aus dem Service-Handbuch übernommen (siehe oben).
-- [ ] **Raumtemperatur aus `measurements`:** Das Widget liefert `room_temperature_current = null`, die Messwerte enthalten sie aber. Climate soll den Messwert verwenden.
+- [x] **Raumtemperatur im Thermostat (v1.1.0):** Climate nutzt den lokalen Messwert des Heizkreises statt `measurements` (kein zusätzlicher Cloud-Abruf). Mit echtem Raumfühler noch ungetestet.
 - [ ] **Verbrauchsmodell kalibrieren:** Nach der nächsten Hackgut-Lieferung berechnete und tatsächliche Menge vergleichen, die Standardwerte für Heizwert und Schüttdichte prüfen.
 - [ ] **Cloud-Leistung als Ersatz:** Fällt der lokale Datenstrom aus, die Verbrauchsberechnung mit `heater.efficiency` (= Leistung %, 5-Minuten-Raster) weiterführen.
-- [ ] **Reparatur-Hinweis bei Template-Abweichung (wichtig):** Die Kanalliste ändert sich nicht nur bei Firmware-Updates, sondern auch durch Einstellungen am Kessel (belegt: +1 Kanal bei gleicher Firmware). Passt der Datenstrom dauerhaft nicht, ein HA-Repair-Issue mit Verweis auf „Neu konfigurieren“ anlegen und die Anzahl erwarteter und empfangener Werte nennen.
+- [x] **Reparatur-Hinweis bei Template-Abweichung (v1.1.0):** Die Kanalliste ändert sich nicht nur bei Firmware-Updates, sondern auch durch Einstellungen am Kessel (belegt: +1 Kanal bei gleicher Firmware). Passt der Datenstrom dauerhaft nicht, ein HA-Repair-Issue mit Verweis auf „Neu konfigurieren“ anlegen und die Anzahl erwarteter und empfangener Werte nennen.
 - [ ] **Betriebsstunden:** Der Kopfteil der DAQ-Datei enthält Zähler (STEUERUNG, HEIZUNG, ZUENDUNG, SAUGZUG, EINSCHUB, AUSTRAG …). Prüfen, ob dieselben Werte im Telnet-Strom stehen (`BSZ_*`-Kanäle). Sonst beim Neu-Einlesen des Templates als Momentaufnahme übernehmen.
 - [ ] **Recorder-Last prüfen:** Wie viele Entitäten sind aktiv, wie groß wird die Datenbank? Gegebenenfalls weitere Kanäle standardmäßig deaktivieren.
 

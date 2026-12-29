@@ -30,7 +30,7 @@ from homeassistant.const import (
     UnitOfVolume,
 )
 
-from .const import WOOD_CHIP_STATE_CODES
+from .const import KEY_FEED_COUNTER, WOOD_CHIP_STATE_CODES
 from .errors_eco_hk import ERRORS_ECO_HK_DE
 
 
@@ -42,6 +42,7 @@ class SensorMeta:
     icon: str | None = None
     enabled: bool = True
     placeholders: dict[str, str] | None = None
+    state_class: SensorStateClass | None = None  # None: from the unit
 
 
 @dataclass(frozen=True)
@@ -88,8 +89,11 @@ ANALOG: dict[str, SensorMeta] = {
     "etue": SensorMeta(None, "mdi:thermometer-alert"),  # temperature monitoring feed channel
     "effizienz": SensorMeta(None, "mdi:percent"),
     # Bulk counters / internals of the Eco-HK, mostly for diagnostics
-    # Raw stream value: no total_increasing, a single garbled frame would count as a meter reset
-    "bsz_es_pel": SensorMeta("feed_screw_counter_boiler", "mdi:counter"),
+    # Running counter; the sensor shows the value filtered by runtime.py, because a single
+    # garbled line would count as a meter reset
+    KEY_FEED_COUNTER: SensorMeta(
+        "feed_screw_counter_boiler", "mdi:counter", state_class=SensorStateClass.TOTAL_INCREASING
+    ),
     "programm": SensorMeta(None, enabled=False),
     "puffzustand": SensorMeta(None, enabled=False),
     "trl": SensorMeta("return_temperature"),

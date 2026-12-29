@@ -11,13 +11,22 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Pinned. habluetooth: newer versions do not match the fixtures of the old test package
+          - ha: "2026.10"
+            packages: "pytest-homeassistant-custom-component==0.13.375 habluetooth==7.1.2"
+          - ha: "2026.12"
+            packages: "pytest-homeassistant==2026.12.4"
+    name: tests (HA ${{ matrix.ha }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      # Pinned: same HA version as the local test runs (HA 2026.10)
-      - run: pip install "pytest-homeassistant-custom-component==0.13.375"
+      - run: pip install ${{ matrix.packages }}
       - run: python -m pytest -q
 
   hassfest:

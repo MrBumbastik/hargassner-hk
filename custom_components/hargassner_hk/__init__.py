@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_HOST, CONF_PASSWORD, CONF_PORT, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady, ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
@@ -41,7 +41,10 @@ from .const import (
     DEFAULT_POWER_CHANNEL,
     DEFAULT_PORT,
     DEFAULT_UPDATE_INTERVAL,
+    DAQ_HELP_URL,
     DOMAIN,
+    ISSUE_TEMPLATE_MISMATCH,
+    MISMATCH_MIN_STREAK,
     SERVICE_REFILL,
     SERVICE_SET_OPERATING_HOURS,
     SERVICE_SET_STORAGE,
@@ -97,6 +100,10 @@ def fuel_settings(entry: ConfigEntry) -> FuelSettings:
         bulk_density_kg_per_srm=float(opts.get(CONF_BULK_DENSITY, DEFAULT_BULK_DENSITY)),
         efficiency=float(opts.get(CONF_EFFICIENCY, DEFAULT_EFFICIENCY)) / 100.0,
     )
+
+
+def _mismatch_issue_id(entry: ConfigEntry) -> str:
+    return f"{ISSUE_TEMPLATE_MISMATCH}_{entry.entry_id}"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -175,13 +182,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HargassnerHKConfigEntry)
     client = HargassnerTelnet(
         entry.data[CONF_HOST], entry.data.get(CONF_PORT, DEFAULT_PORT), fmt, on_frame=runtime.add_frame
     )
-    client.start()
+    # Tied to the entry: Home Assistant cancels it on unload, failed setup and shutdown
+    client.start(lambda coro, name: entry.async_create_background_task(hass, coro, name))
     if not await client.wait_for_frame(FIRST_FRAME_TIMEOUT):
         await client.stop()
         # The stream layout changed (firmware update, storage calculation switched on/off).
         # Only act on a length seen repeatedly, never on a single garbled line.
         length = client.last_rejected_length
-        if length is not None and client.rejected_streak >= 3:
+        if length is not None and client.rejected_streak >= MISMATCH_MIN_STREAK:
             update: dict = {}
             if is_builtin(entry.data):
                 # Template was chosen automatically: re-detect among the shipped ones
@@ -198,6 +206,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: HargassnerHKConfigEntry)
                 _LOGGER.warning("Boiler stream layout changed (%s values), adapting: %s", length, update.get(CONF_TEMPLATE_SOURCE, update))
                 hass.config_entries.async_update_entry(entry, data={**entry.data, **update})
                 raise ConfigEntryNotReady("Boiler stream layout changed, template adapted, retrying")
+            # Nothing fits automatically: only the user can help, a retry alone never will
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                _mismatch_issue_id(entry),
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                learn_more_url=DAQ_HELP_URL,
+                translation_key=ISSUE_TEMPLATE_MISMATCH,
+                translation_placeholders={
+                    "title": entry.title,
+                    "received": str(length),
+                    "expected": str(fmt.expected_length),
+                },
+            )
         if client.frames_rejected:
             reason = (
                 f"pm line has {client.last_rejected_length} values, "
@@ -206,6 +229,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HargassnerHKConfigEntry)
         else:
             reason = client.last_error or "no pm line received"
         raise ConfigEntryNotReady(f"No valid data from {client.host}:{client.port}: {reason}")
+
+    ir.async_delete_issue(hass, DOMAIN, _mismatch_issue_id(entry))
 
     # From here on the telnet task runs; stop it if anything below fails (incl. cancellation),
     # otherwise every setup retry would leave another connection open.
@@ -289,6 +314,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HargassnerHKConfigEntry
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete the stored fuel data with the entry."""
+    """Delete the stored fuel data and an open repair issue with the entry."""
+    ir.async_delete_issue(hass, DOMAIN, _mismatch_issue_id(entry))
     await fuel_store(hass, entry.entry_id).async_remove()
     await runtime_store(hass, entry.entry_id).async_remove()
